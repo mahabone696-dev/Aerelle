@@ -1,4 +1,5 @@
 import type { State } from './model'
+import { money } from './format'
 
 // Report rows for a date range [from, to). Each report returns a header row plus data rows,
 // so the same arrays drive both the on-screen table and the CSV download.
@@ -80,16 +81,27 @@ export function payrollReport(s: State, r: Range) {
   const now = Date.now()
   const taught = s.sessions.filter((x) => within(x.start, r) && new Date(x.start).getTime() <= now)
   const names = [...new Set(taught.map((x) => x.instructor))].sort()
+  let totalPay = 0
   const rows = names.map((name) => {
     const mine = taught.filter((x) => x.instructor === name)
     const ids = new Set(mine.map((x) => x.id))
     const attended = s.bookings.filter((b) => ids.has(b.sessionId) && b.status === 'booked' && b.attendance !== 'no-show').length
-    const byGroup = [...new Set(mine.map((x) => x.group))].map((g) => `${g} ${mine.filter((x) => x.group === g).length}`).join(', ')
     const rated = s.ratings.filter((x) => ids.has(x.sessionId))
     const avg = rated.length ? (rated.reduce((n, x) => n + x.stars, 0) / rated.length).toFixed(2) : '-'
-    return [name, mine.length, byGroup, attended, avg]
+    // How this instructor is paid, from their staff record.
+    const staff = s.staff.find((st) => st.name === name)
+    const rate = staff?.payRate ?? 0
+    const per = staff?.payPer ?? 'class'
+    const basis = rate ? (per === 'attendee' ? `${money(s.studio.currency, rate)}/attendee` : `${money(s.studio.currency, rate)}/class`) : 'not set'
+    const pay = rate * (per === 'attendee' ? attended : mine.length)
+    totalPay += pay
+    return [name, mine.length, attended, avg, basis, pay]
   })
-  return { header: ['Instructor', 'Classes taught', 'By group', 'Members attended', 'Avg rating'], rows, totals: { classes: taught.length } }
+  return {
+    header: ['Instructor', 'Classes taught', 'Members attended', 'Avg rating', 'Pay basis', 'Pay'],
+    rows,
+    totals: { classes: taught.length, pay: totalPay },
+  }
 }
 
 /**
@@ -144,6 +156,23 @@ export function revenueReport(s: State, r: Range) {
     header: ['Date', 'Time', 'Class', 'Instructor', 'Member', 'Credits', 'Value'],
     rows,
     totals: { bookings: rows.length, credits, value },
+  }
+}
+
+/** Merchandise sales (orders tied to a product) in the range. */
+export function merchandiseReport(s: State, r: Range) {
+  const sales = s.orders.filter((o) => o.productId && within(o.createdAt, r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  return {
+    header: ['Date', 'Product', 'Qty', 'Customer', 'Payment', 'Amount', 'Status'],
+    rows: sales.map((o) => [
+      d(o.createdAt), o.name.replace(/ ×\d+$/, ''), o.qty ?? 1, o.userId ? userName(s, o.userId) : 'Walk-in',
+      o.method, o.net, o.paid ? 'Paid' : 'Unpaid',
+    ]),
+    totals: {
+      sales: sales.length,
+      units: sales.reduce((n, o) => n + (o.qty ?? 1), 0),
+      revenue: sales.filter((o) => o.paid).reduce((n, o) => n + o.net, 0),
+    },
   }
 }
 

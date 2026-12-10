@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addSession, book, canRate, claimWaitlistSpot, cancel, classesLeft, isAppointment, markAttendance, markOrderPaid, noPackageMessage, setClassTypeCredits, packageFor, paymentReference, purchase, quote, rate,
+  addSession, book, canRate, claimWaitlistSpot, cancel, classesLeft, editOrder, editSession, isAppointment, markAttendance, markOrderPaid, noPackageMessage, saveProduct, sellProduct, setClassTypeCredits, packageFor, paymentReference, purchase, quote, rate, voidOrder,
   removeSession, savePromo, spotsLeft, userBooking, type PackageOption, type Session, type State,
 } from './model'
-import { bookingReport, cancellationReport, membershipReport, payrollReport, revenueReport, salesReport } from './reports'
+import { bookingReport, cancellationReport, membershipReport, merchandiseReport, payrollReport, revenueReport, salesReport } from './reports'
 import { seedState } from './seed'
 
 const NOW = new Date('2026-10-12T08:00:00Z')
@@ -36,6 +36,7 @@ function world(capacity = 1): State {
     memberPackages: [],
     orders: [],
     promoCodes: [{ id: 'p', code: 'TEN', percentOff: 10, active: true, maxUses: 1, uses: 0 }],
+    products: [],
   }
   const before = new Date(NOW.getTime() - 86_400_000)
   for (const u of ['u0', 'u1', 'u2']) s = purchase(s, u, 'mat2', {}, before)
@@ -262,6 +263,60 @@ describe('reports', () => {
     const rev = revenueReport(s, range)
     expect(rev.totals.bookings).toBe(1)
     expect(rev.totals.value).toBeGreaterThanOrEqual(0)
+  })
+})
+
+describe('editing classes and sales', () => {
+  it('edits a class after it is booked, keeping capacity sane and existing credits', () => {
+    let s = book(world(3), 'u0', 'soon', NOW)
+    const sess = s.sessions.find((x) => x.id === 'soon')!
+    s = editSession(s, 'soon', { ...sess, instructor: 'New Coach', durationMin: 45, capacity: 5, room: 'Studio B' })
+    const after = s.sessions.find((x) => x.id === 'soon')!
+    expect(after.instructor).toBe('New Coach')
+    expect(after.durationMin).toBe(45)
+    // Can't shrink below the one already booked.
+    expect(() => editSession(s, 'soon', { ...after, capacity: 0 })).toThrow()
+  })
+  it('voids a sale: removes order + package and cancels bookings made with it', () => {
+    let s = purchase(world(), 'u1', 'mat2', { source: 'Front desk' }, NOW)
+    const order = s.orders.at(-1)!
+    const pkg = s.memberPackages.find((p) => p.orderId === order.id)!
+    s = { ...s, bookings: [...s.bookings, { id: 'bk', userId: 'u1', sessionId: 'soon', status: 'booked', createdAt: NOW.toISOString(), packageId: pkg.id, credits: 1 }] }
+    s = voidOrder(s, order.id)
+    expect(s.orders.find((o) => o.id === order.id)).toBeUndefined()
+    expect(s.memberPackages.find((p) => p.id === pkg.id)).toBeUndefined()
+    expect(s.bookings.find((b) => b.id === 'bk')!.status).toBe('cancelled')
+  })
+  it('edits a sale amount, method and paid state', () => {
+    let s = purchase(world(), 'u1', 'mat2', { source: 'Front desk', paid: false }, NOW)
+    const id = s.orders.at(-1)!.id
+    s = editOrder(s, id, { method: 'Cash', net: 77, paid: true })
+    expect(s.orders.at(-1)).toMatchObject({ method: 'Cash', net: 77, paid: true })
+  })
+})
+
+describe('merchandise', () => {
+  it('sells a product as a front-desk order and reports it', () => {
+    let s = saveProduct(world(), { id: 'prod1', name: 'Grip socks', price: 25, active: true })
+    s = sellProduct(s, 'prod1', { userId: 'u1', method: 'Cash', paid: true, qty: 2 }, NOW)
+    const order = s.orders.at(-1)!
+    expect(order).toMatchObject({ productId: 'prod1', qty: 2, net: 50, source: 'Front desk' })
+    const range = { from: new Date(NOW.getTime() - 86_400_000), to: new Date(NOW.getTime() + 86_400_000) }
+    const rep = merchandiseReport(s, range)
+    expect(rep.totals).toMatchObject({ sales: 1, units: 2, revenue: 50 })
+  })
+})
+
+describe('payroll pay', () => {
+  it('computes pay from each instructor rate', () => {
+    let s = world(2)
+    s = { ...s, staff: [{ id: 's1', name: 'Nicky', role: 'Instructor', email: '', showOnSite: true, payRate: 30, payPer: 'class' }] }
+    // world()'s sessions are taught by 'Nicky'; move 'past' into range and ensure it's counted.
+    const range = { from: new Date(NOW.getTime() - 30 * 86_400_000), to: new Date(NOW.getTime() + 30 * 86_400_000) }
+    const rep = payrollReport(s, range)
+    const row = rep.rows.find((r) => r[0] === 'Nicky')
+    expect(row).toBeTruthy()
+    expect(rep.totals.pay).toBe((row![1] as number) * 30)
   })
 })
 

@@ -61,6 +61,20 @@ export function Schedule() {
     setFrom(d)
     setSpan(7)
   }
+  // Switch tab and jump to the soonest session of that kind, so a far-off appointment isn't hidden behind
+  // "Show the next week".
+  function switchTab(k: 'class' | 'appointment') {
+    setTab(k)
+    setGroup(ALL); setInstructor(ALL); setRoom(ALL)
+    const soonest = future
+      .filter((s) => (k === 'appointment' ? s.kind === 'appointment' : s.kind !== 'appointment'))
+      .map((s) => startOfDay(new Date(s.start)))
+      .sort((a, b) => a.getTime() - b.getTime())[0]
+    const start = soonest && soonest > today ? soonest : today
+    setFrom(start)
+    setStripStart(start)
+    setSpan(7)
+  }
   function jump(value: string) {
     if (!value) return
     const [y, m, d] = value.split('-').map(Number)
@@ -118,16 +132,15 @@ export function Schedule() {
 
       {hasAppointments && (
         <div className="tabs book-tabs" role="tablist" aria-label="What to book">
-          {(['class', 'appointment'] as const).map((k) => (
-            <button
-              key={k}
-              role="tab"
-              aria-selected={tab === k}
-              onClick={() => { setTab(k); setGroup(ALL); setInstructor(ALL); setRoom(ALL); setSpan(7) }}
-            >
-              {k === 'class' ? 'Classes' : 'Appointments'}
-            </button>
-          ))}
+          {(['class', 'appointment'] as const).map((k) => {
+            const count = future.filter((s) => (k === 'appointment' ? s.kind === 'appointment' : s.kind !== 'appointment')).length
+            return (
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => switchTab(k)}>
+                {k === 'class' ? 'Classes' : 'Appointments'}
+                {k === 'appointment' && count > 0 && <span className="count">{count}</span>}
+              </button>
+            )
+          })}
         </div>
       )}
 

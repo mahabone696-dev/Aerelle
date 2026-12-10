@@ -1494,3 +1494,16 @@ body { background: #f7fbfe; }
 
 /* Classes / Appointments tabs on the booking page */
 .book-tabs { max-width: 320px; margin-bottom: 0.9rem; }
+
+/* Edit/void sale controls */
+.order-tools { margin-left: 0.4rem; display: inline-flex; gap: 0.2rem; }
+.icon-btn.sm { padding: 0.15rem; }
+.order-edit { padding: 0.5rem 0; border-top: 1px solid rgb(14 42 68 / 0.08); }
+.order-edit .form-grid.tight { margin: 0.4rem 0; }
+
+/* Payroll pay-rate cell */
+.pay-cell { white-space: nowrap; }
+.pay-cell .pay-rate { width: 64px; margin-right: 0.25rem; }
+
+/* Merchandise sell form */
+.sell-form { margin-bottom: 1.25rem; }

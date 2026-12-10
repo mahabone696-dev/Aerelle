@@ -2,7 +2,7 @@ import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   BarChart3, Bell, CalendarDays, CalendarCheck, Check, ChevronDown, ChevronsUpDown, Compass, LayoutDashboard, LogOut, Menu,
-  KeyRound, Layers, Megaphone, UserRound, Package, Plus, Receipt, RotateCcw, Search, Settings as SettingsIcon, Star, Tag, Ticket, Users, X,
+  KeyRound, Layers, Megaphone, UserRound, Package, Plus, Receipt, RotateCcw, Search, Settings as SettingsIcon, ShoppingBag, Star, Tag, Ticket, Users, X,
 } from 'lucide-react'
 import { StudioScope, usePlatform, useStore } from './lib/store'
 import { averageRating, canRate, classesLeft, type Role } from './lib/model'
@@ -23,6 +23,7 @@ import { Members } from './admin/Members'
 import { PackagesAdmin } from './admin/PackagesAdmin'
 import { Reports } from './admin/Reports'
 import { Reviews } from './admin/Reviews'
+import { Shop } from './admin/Shop'
 import { Settings } from './admin/Settings'
 import { Directory } from './platform/Directory'
 import { FindStudio } from './platform/FindStudio'
@@ -32,7 +33,7 @@ import { Landing } from './platform/Landing'
 import { initials, Logo } from './ui'
 
 const PATHS: Record<Role, Set<string>> = {
-  owner: new Set(['/overview', '/schedule', '/members', '/packages', '/reports', '/rating', '/settings']),
+  owner: new Set(['/overview', '/schedule', '/members', '/packages', '/shop', '/reports', '/rating', '/settings']),
   member: new Set(['/schedule', '/bookings', '/rating', '/credits', '/orders']),
 }
 /** Pages anyone can open without signing in, like a studio's public booking page. */
@@ -197,6 +198,7 @@ function AdminShell({ route }: { route: Route }) {
     { path: '/schedule', label: 'Schedule', icon: CalendarDays, render: () => <Manage route={route} /> },
     { path: '/members', label: 'Members', icon: Users, render: () => <Members route={route} /> },
     { path: '/packages', label: 'Packages', icon: Package, render: () => <PackagesAdmin /> },
+    { path: '/shop', label: 'Merchandise', icon: ShoppingBag, render: () => <Shop /> },
     { path: '/reports', label: 'Reports', icon: BarChart3, render: () => <Reports /> },
     { path: '/rating', label: 'Studio rating', icon: Star, badge: rating ? rating.average.toFixed(1) : undefined, render: () => <Reviews /> },
     { path: '/settings', label: 'Settings', icon: SettingsIcon, render: () => <Settings /> },
@@ -212,11 +214,11 @@ function AdminShell({ route }: { route: Route }) {
         </div>
         <nav>
           <span className="nav-label">Studio</span>
-          {tabs.slice(0, 4).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
+          {tabs.slice(0, 5).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
           <span className="nav-label">Insights</span>
-          {tabs.slice(4, 6).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
+          {tabs.slice(5, 7).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
           <span className="nav-label">Account</span>
-          {tabs.slice(6).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
+          {tabs.slice(7).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
         </nav>
         <div className="sidebar-foot">
           <Logo size={16} /> <span className="tiny muted">Powered by</span> <strong className="tiny">Aerelle</strong>

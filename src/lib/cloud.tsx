@@ -10,7 +10,7 @@ import {
 import { auth, db } from './firebase'
 import {
   BookingError, claimWaitlistSpot, spotsLeft, waitlist, type Booking, type ClassType, type MemberPackage, type Order,
-  type PackageOption, type PromoCode, type Rating, type Session, type Staff, type State, type Studio, type User,
+  type PackageOption, type Product, type PromoCode, type Rating, type Session, type Staff, type State, type Studio, type User,
 } from './model'
 import { createStudio as buildStudio, matchesSearch, searchTokens, slugify, type Account, type CreditSummary, type Platform, type StudioHit, summarizeCredits } from './platform'
 import { PlatformContext, type PlatformStore } from './store'
@@ -27,6 +27,7 @@ interface StudioDoc extends Studio {
   classTypes: ClassType[]
   staff: Staff[]
   packageOptions: PackageOption[]
+  products?: Product[]
   ownerUids: string[]
 }
 type SessionDoc = Session & { booked: string[]; waitlist: string[] }
@@ -334,6 +335,7 @@ export function CloudPlatformProvider({ children }: { children: ReactNode }) {
         classTypes: meta.classTypes ?? [],
         staff: meta.staff ?? [],
         packageOptions: meta.packageOptions ?? [],
+        products: meta.products ?? [],
         users,
         sessions: sessDocs.map(toSession),
         bookings,
@@ -356,7 +358,7 @@ export function CloudPlatformProvider({ children }: { children: ReactNode }) {
     (batch: WriteBatch, sid: string, prev: State, next: State) => {
       const base = `studios/${sid}`
       const owner = active?.sid === sid && active.owner
-      const metaOf = (s: State) => ({ ...s.studio, classTypes: s.classTypes, staff: s.staff, packageOptions: s.packageOptions })
+      const metaOf = (s: State) => ({ ...s.studio, classTypes: s.classTypes, staff: s.staff, packageOptions: s.packageOptions, products: s.products })
       if (canon(metaOf(prev)) !== canon(metaOf(next))) batch.update(doc(db, base), metaOf(next))
 
       const sync = <T extends { id: string }>(coll: Coll | 'ratings', before: T[], after: T[], toDoc: (x: T) => object) => {
@@ -551,7 +553,7 @@ export function CloudPlatformProvider({ children }: { children: ReactNode }) {
           const first = writeBatch(db)
           first.set(doc(db, 'slugs', slug), { studioId: sid, createdBy: uid })
           first.set(doc(db, 'studios', sid), {
-            ...created.studio, classTypes: created.classTypes, staff: created.staff, packageOptions: created.packageOptions,
+            ...created.studio, classTypes: created.classTypes, staff: created.staff, packageOptions: created.packageOptions, products: created.products ?? [],
             ownerUids: [uid], createdAt: new Date().toISOString(),
           })
           await first.commit()

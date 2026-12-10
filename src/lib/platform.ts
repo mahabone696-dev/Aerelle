@@ -246,6 +246,7 @@ export function createStudio(p: Platform, ownerId: string, input: NewStudioInput
     packageOptions,
     memberPackages: [],
     orders: [],
+    products: [],
     promoCodes: [],
   }
   return { platform: { ...p, studios: [...p.studios, studio] }, slug }

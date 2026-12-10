@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useStore } from '../lib/store'
-import { activePackages, addMember, markOrderPaid, purchase, type PaymentMethod, type User } from '../lib/model'
+import { activePackages, addMember, editOrder, markOrderPaid, purchase, voidOrder, type Order, type PaymentMethod, type User } from '../lib/model'
 import { fmtDate, fmtDay, fmtTime, money } from '../lib/format'
 import { navigate, type Route } from '../lib/router'
-import { UserPlus } from 'lucide-react'
+import { Pencil, Trash2, UserPlus } from 'lucide-react'
 import { initials } from '../ui'
 
 const METHODS: PaymentMethod[] = ['Cash', 'Card', 'Online banking', 'Bank transfer', 'Complimentary', 'Pay at studio', 'DuitNow']
@@ -196,19 +196,14 @@ function MemberDetail({ user, onClose }: { user: User; onClose: () => void }) {
       <h3>Orders</h3>
       <ul className="plain">
         {orders.map((o) => (
-          <li key={o.id}>
-            {fmtDate(o.createdAt)} · {o.name} · {money(cur, o.net)} · {o.method}{o.reference && ` (ref ${o.reference})`}{' '}
-            {o.paid ? (
-              <span className="badge">Paid</span>
-            ) : (
-              <>
-                <span className="badge waitlisted">{o.method === 'DuitNow' ? 'Awaiting confirmation' : 'Unpaid'}</span>{' '}
-                <button className="link" onClick={() => apply((s) => markOrderPaid(s, o.id, o.method === 'DuitNow' ? 'DuitNow' : method))}>
-                  {o.method === 'DuitNow' ? 'Confirm DuitNow received' : `Mark paid (${method})`}
-                </button>
-              </>
-            )}
-          </li>
+          <OrderRow key={o.id} order={o} cur={cur} deskMethod={method}
+            onPay={() => apply((s) => markOrderPaid(s, o.id, o.method === 'DuitNow' ? 'DuitNow' : method))}
+            onSave={(patch) => { const err = apply((s) => editOrder(s, o.id, patch)); setMsg(err ? { kind: 'error', text: err } : { kind: 'ok', text: 'Sale updated.' }); return !err }}
+            onVoid={() => {
+              if (!confirm(`Void this ${money(cur, o.net)} sale of ${o.name}? It removes the package and cancels any bookings made with it. This can't be undone.`)) return
+              setMsg(apply((s) => voidOrder(s, o.id)) ? { kind: 'error', text: 'Could not void the sale.' } : { kind: 'ok', text: 'Sale voided.' })
+            }}
+          />
         ))}
       </ul>
 
@@ -223,6 +218,48 @@ function MemberDetail({ user, onClose }: { user: User; onClose: () => void }) {
         </ul>
       )}
     </aside>
+  )
+}
+
+/** One sale: shows it, lets the studio mark it paid, correct it inline, or void it. */
+function OrderRow({ order, cur, deskMethod, onPay, onSave, onVoid }: {
+  order: Order; cur: string; deskMethod: PaymentMethod
+  onPay: () => void; onSave: (patch: { method: PaymentMethod; net: number; paid: boolean }) => boolean; onVoid: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [method, setMethod] = useState<PaymentMethod>(order.method)
+  const [net, setNet] = useState(String(order.net))
+  const [paid, setPaid] = useState(order.paid)
+  if (editing) {
+    return (
+      <li className="order-edit">
+        <strong>{order.name}</strong>
+        <div className="form-grid tight">
+          <label>Amount<input type="number" min={0} value={net} onChange={(e) => setNet(e.target.value)} /></label>
+          <label>Payment<select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>{METHODS.map((m) => <option key={m}>{m}</option>)}</select></label>
+          <label className="check"><input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} /> Paid</label>
+        </div>
+        <div className="actions">
+          <button className="btn primary sm" onClick={() => { if (onSave({ method, net: +net, paid })) setEditing(false) }}>Save</button>
+          <button className="btn ghost sm" onClick={() => setEditing(false)}>Cancel</button>
+        </div>
+      </li>
+    )
+  }
+  return (
+    <li>
+      {fmtDate(order.createdAt)} · {order.name} · {money(cur, order.net)} · {order.method}{order.reference && ` (ref ${order.reference})`}{' '}
+      {order.paid ? <span className="badge">Paid</span> : (
+        <>
+          <span className="badge waitlisted">{order.method === 'DuitNow' ? 'Awaiting confirmation' : 'Unpaid'}</span>{' '}
+          <button className="link" onClick={onPay}>{order.method === 'DuitNow' ? 'Confirm DuitNow received' : `Mark paid (${deskMethod})`}</button>
+        </>
+      )}
+      <span className="order-tools">
+        <button className="icon-btn sm" onClick={() => setEditing(true)} aria-label="Edit sale" title="Edit sale"><Pencil size={13} /></button>
+        <button className="icon-btn sm danger" onClick={onVoid} aria-label="Void sale" title="Void sale"><Trash2 size={13} /></button>
+      </span>
+    </li>
   )
 }
 

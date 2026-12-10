@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, List, Plus, Users, X } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, List, Pencil, Plus, Users, X } from 'lucide-react'
 import { useStore } from '../lib/store'
-import { addSession, removeSession, spotsLeft, waitlist, type Session, type SessionDraft } from '../lib/model'
+import { addSession, editSession, removeSession, spotsLeft, waitlist, type Session, type SessionDraft } from '../lib/model'
 import { dayKey, fmtDayLong, fmtTime, sameDay, startOfDay, toLocalInput } from '../lib/format'
 import { navigate, type Route } from '../lib/router'
 import { Roster } from './Roster'
@@ -18,6 +18,7 @@ export function Manage({ route }: { route: Route }) {
   const [selected, setSelected] = useState<Date>(() => startOfDay(new Date()))
   const [group, setGroup] = useState('All')
   const [error, setError] = useState<string | null>(null)
+  const [editing, setEditing] = useState<Session | null>(null)
 
   const setView = (v: 'calendar' | 'list') => navigate(`/schedule${v === 'list' ? '?view=list' : ''}`)
   const closeAdd = () => navigate(`/schedule${view === 'list' ? '?view=list' : ''}`)
@@ -64,7 +65,13 @@ export function Manage({ route }: { route: Route }) {
         )}
       </header>
 
-      {adding && <NewClass onCreate={(draft, weeks) => apply((s) => addSession(s, draft, weeks))} onClose={closeAdd} />}
+      {(adding || editing) && (
+        <NewClass
+          editing={editing}
+          onSubmit={(draft, weeks) => apply((s) => (editing ? editSession(s, editing.id, draft) : addSession(s, draft, weeks)))}
+          onClose={() => { setEditing(null); if (adding) closeAdd() }}
+        />
+      )}
       {error && <p className="error banner">{error}</p>}
 
       <div className="toolbar card">
@@ -112,17 +119,17 @@ export function Manage({ route }: { route: Route }) {
               )
             })}
           </div>
-          <DayPanel day={selected} sessions={onDay(selected)} onCancel={cancelClass} />
+          <DayPanel day={selected} sessions={onDay(selected)} onCancel={cancelClass} onEdit={setEditing} />
         </>
       ) : (
-        weekDays.map((d) => <DayPanel key={dayKey(d)} day={d} sessions={onDay(d)} onCancel={cancelClass} compact />)
+        weekDays.map((d) => <DayPanel key={dayKey(d)} day={d} sessions={onDay(d)} onCancel={cancelClass} onEdit={setEditing} compact />)
       )}
       <Legend />
     </section>
   )
 }
 
-function DayPanel({ day, sessions, onCancel, compact }: { day: Date; sessions: Session[]; onCancel: (s: Session) => void; compact?: boolean }) {
+function DayPanel({ day, sessions, onCancel, onEdit, compact }: { day: Date; sessions: Session[]; onCancel: (s: Session) => void; onEdit: (s: Session) => void; compact?: boolean }) {
   const { state } = useStore()
   const [open, setOpen] = useState<string | null>(null)
   const isToday = sameDay(day, new Date())
@@ -163,7 +170,10 @@ function DayPanel({ day, sessions, onCancel, compact }: { day: Date; sessions: S
                         <Users size={14} /> {open === s.id ? 'Hide' : 'Roster'}
                       </button>
                       {new Date(s.start) > new Date() && (
-                        <button className="icon-btn danger" onClick={() => onCancel(s)} aria-label={`Cancel ${s.title}`} title="Cancel class"><X size={16} /></button>
+                        <>
+                          <button className="icon-btn" onClick={() => onEdit(s)} aria-label={`Edit ${s.title}`} title="Edit details"><Pencil size={15} /></button>
+                          <button className="icon-btn danger" onClick={() => onCancel(s)} aria-label={`Cancel ${s.title}`} title="Cancel class"><X size={16} /></button>
+                        </>
                       )}
                     </td>
                   </FragmentRow>
@@ -201,22 +211,22 @@ function Legend() {
   )
 }
 
-function NewClass({ onCreate, onClose }: { onCreate: (draft: SessionDraft, weeks: number) => string | null; onClose: () => void }) {
+function NewClass({ editing, onSubmit, onClose }: { editing: Session | null; onSubmit: (draft: SessionDraft, weeks: number) => string | null; onClose: () => void }) {
   const { state } = useStore()
   const instructors = state.staff.filter((s) => s.role === 'Instructor')
   const tomorrow = new Date(Date.now() + 86_400_000)
   tomorrow.setHours(19, 0, 0, 0)
   const first = state.classTypes[0]
   const [form, setForm] = useState({
-    title: first?.name ?? '',
-    group: first?.group ?? '',
-    instructor: instructors[0]?.name ?? '',
-    room: state.studio.location,
-    start: toLocalInput(tomorrow),
-    durationMin: 60,
-    capacity: CAPACITY[first?.group] ?? 10,
-    cost: first?.credits ?? 1,
-    kind: 'class' as 'class' | 'appointment',
+    title: editing?.title ?? first?.name ?? '',
+    group: editing?.group ?? first?.group ?? '',
+    instructor: editing?.instructor ?? instructors[0]?.name ?? '',
+    room: editing?.room ?? state.studio.location,
+    start: toLocalInput(editing ? new Date(editing.start) : tomorrow),
+    durationMin: editing?.durationMin ?? 60,
+    capacity: editing?.capacity ?? CAPACITY[first?.group] ?? 10,
+    cost: editing?.cost ?? first?.credits ?? 1,
+    kind: (editing?.kind ?? 'class') as 'class' | 'appointment',
   })
   const appt = form.kind === 'appointment'
   const [weeks, setWeeks] = useState(1)
@@ -225,7 +235,7 @@ function NewClass({ onCreate, onClose }: { onCreate: (draft: SessionDraft, weeks
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    const err = onCreate({ ...form, start: new Date(form.start).toISOString() }, weeks)
+    const err = onSubmit({ ...form, start: new Date(form.start).toISOString() }, weeks)
     setError(err)
     if (!err) onClose()
   }
@@ -233,23 +243,25 @@ function NewClass({ onCreate, onClose }: { onCreate: (draft: SessionDraft, weeks
   return (
     <form className="card form-card" onSubmit={submit}>
       <div className="form-card-head">
-        <h2 className="flush">{appt ? 'New appointment slot' : 'New class'}</h2>
+        <h2 className="flush">{editing ? (appt ? 'Edit appointment' : 'Edit class') : appt ? 'New appointment slot' : 'New class'}</h2>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button>
       </div>
       <div className="form-grid">
-        <label className="span2">
-          Type
-          <select
-            value={form.kind}
-            onChange={(e) => {
-              const kind = e.target.value as 'class' | 'appointment'
-              setForm((f) => ({ ...f, kind, capacity: kind === 'appointment' ? 1 : CAPACITY[f.group] ?? 10 }))
-            }}
-          >
-            <option value="class">Group class</option>
-            <option value="appointment">1:1 appointment</option>
-          </select>
-        </label>
+        {!editing && (
+          <label className="span2">
+            Type
+            <select
+              value={form.kind}
+              onChange={(e) => {
+                const kind = e.target.value as 'class' | 'appointment'
+                setForm((f) => ({ ...f, kind, capacity: kind === 'appointment' ? 1 : CAPACITY[f.group] ?? 10 }))
+              }}
+            >
+              <option value="class">Group class</option>
+              <option value="appointment">1:1 appointment</option>
+            </select>
+          </label>
+        )}
         <label className="span2">
           {appt ? 'Session' : 'Class'}
           <select
@@ -273,18 +285,21 @@ function NewClass({ onCreate, onClose }: { onCreate: (draft: SessionDraft, weeks
         {!appt && <label>Capacity<input type="number" min={1} value={form.capacity} onChange={(e) => set('capacity', +e.target.value)} /></label>}
         <label>Credits per booking<input type="number" min={0} value={form.cost} onChange={(e) => set('cost', +e.target.value)} /></label>
         <label>Location<input value={form.room} onChange={(e) => set('room', e.target.value)} /></label>
-        <label>
-          Repeat weekly
-          <select value={weeks} onChange={(e) => setWeeks(+e.target.value)}>
-            <option value={1}>Just once</option>
-            {[4, 8, 12, 26, 52].map((n) => <option key={n} value={n}>{n} weeks</option>)}
-          </select>
-        </label>
+        {!editing && (
+          <label>
+            Repeat weekly
+            <select value={weeks} onChange={(e) => setWeeks(+e.target.value)}>
+              <option value={1}>Just once</option>
+              {[4, 8, 12, 26, 52].map((n) => <option key={n} value={n}>{n} weeks</option>)}
+            </select>
+          </label>
+        )}
       </div>
-      {appt && <p className="muted tiny">Appointments seat one member. Members book them from the Appointments tab using a package that covers {form.group || 'this'}.</p>}
+      {editing && <p className="muted tiny">Changes apply to this one {appt ? 'appointment' : 'class'}. Members already booked keep the credits they paid; a new credit cost applies to future bookings.</p>}
+      {appt && !editing && <p className="muted tiny">Appointments seat one member. Members book them from the Appointments tab using a package that covers {form.group || 'this'}.</p>}
       {error && <p className="error">{error}</p>}
       <div className="actions">
-        <button className="btn primary">{weeks > 1 ? `Publish ${weeks} ${appt ? 'slots' : 'classes'}` : `Publish ${appt ? 'appointment' : 'class'}`}</button>
+        <button className="btn primary">{editing ? 'Save changes' : weeks > 1 ? `Publish ${weeks} ${appt ? 'slots' : 'classes'}` : `Publish ${appt ? 'appointment' : 'class'}`}</button>
         <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
       </div>
     </form>

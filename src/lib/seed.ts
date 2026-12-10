@@ -335,6 +335,7 @@ function seedStudio(cfg: StudioConfig, now: Date): State {
     memberPackages,
     orders,
     promoCodes: [{ id: `${cfg.id}-promo-1`, code: 'WELCOME10', percentOff: 10, active: true, maxUses: 0, uses: 0 }],
+    products: [],
   }
 }
 

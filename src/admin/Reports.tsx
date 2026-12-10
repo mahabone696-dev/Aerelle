@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useStore } from '../lib/store'
-import { bookingReport, cancellationReport, membershipReport, packageReport, payrollReport, revenueReport, salesReport, type Range } from '../lib/reports'
+import { bookingReport, cancellationReport, membershipReport, merchandiseReport, packageReport, payrollReport, revenueReport, salesReport, type Range } from '../lib/reports'
 import { downloadCsv, money, startOfDay } from '../lib/format'
 
-const TABS = ['Sales', 'Revenue', 'Memberships', 'Packages', 'Bookings', 'Cancellations', 'Instructor payroll'] as const
+const TABS = ['Sales', 'Revenue', 'Memberships', 'Packages', 'Merchandise', 'Bookings', 'Cancellations', 'Instructor payroll'] as const
 type Tab = (typeof TABS)[number]
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -31,6 +31,7 @@ export function Reports() {
     : tab === 'Revenue' ? revenueReport(state, range)
     : tab === 'Memberships' ? membershipReport(state, range)
     : tab === 'Packages' ? packageReport(state, range)
+    : tab === 'Merchandise' ? merchandiseReport(state, range)
     : tab === 'Bookings' ? bookingReport(state, range)
     : tab === 'Cancellations' ? cancellationReport(state, range)
     : payrollReport(state, range)
@@ -42,9 +43,10 @@ export function Reports() {
       case 'Revenue': return [['Attended bookings', String(t.bookings)], ['Credits used', String(t.credits)], ['Value earned', money(cur, t.value)]]
       case 'Memberships': return [['Packages', String(t.packages)], ['Revenue', money(cur, t.revenue)], ['Credits still unused', String(t.creditsLeft)]]
       case 'Packages': return [['Packages sold', String(t.sold)]]
+      case 'Merchandise': return [['Sales', String(t.sales)], ['Units', String(t.units)], ['Revenue', money(cur, t.revenue)]]
       case 'Bookings': return [['Classes', String(t.classes)], ['Spots booked', String(t.booked)], ['Occupancy', `${t.occupancy}%`]]
       case 'Cancellations': return [['Cancellations', String(t.total)], ['Late', String(t.late)]]
-      default: return [['Classes taught', String(t.classes)]]
+      default: return [['Classes taught', String(t.classes)], ['Total pay', money(cur, t.pay)]]
     }
   })()
   const moneyCols = new Set(
@@ -52,6 +54,8 @@ export function Reports() {
     : tab === 'Revenue' ? [6]
     : tab === 'Memberships' ? [4]
     : tab === 'Packages' ? [2]
+    : tab === 'Merchandise' ? [5]
+    : tab === 'Instructor payroll' ? [5]
     : [],
   )
 

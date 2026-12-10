@@ -377,7 +377,7 @@ function StaffList() {
       </form>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Name</th><th className="hide-sm">Email</th><th>Role</th><th>On booking page</th><th className="num">Upcoming classes</th><th /></tr></thead>
+          <thead><tr><th>Name</th><th className="hide-sm">Email</th><th>Role</th><th>Pay</th><th className="hide-sm">On site</th><th className="num">Upcoming</th><th /></tr></thead>
           <tbody>
             {state.staff.map((st) => {
               const upcoming = state.sessions.filter((s) => s.instructor === st.name && new Date(s.start) > new Date()).length
@@ -390,7 +390,15 @@ function StaffList() {
                       <option>Instructor</option><option>Front desk</option><option>Manager</option>
                     </select>
                   </td>
-                  <td><input type="checkbox" checked={st.showOnSite} onChange={(e) => update(st.id, { showOnSite: e.target.checked })} aria-label={`Show ${st.name} on booking page`} /></td>
+                  <td className="pay-cell">
+                    <input type="number" min={0} className="pay-rate" value={st.payRate ?? ''} placeholder="0"
+                      onChange={(e) => update(st.id, { payRate: e.target.value === '' ? undefined : +e.target.value })} aria-label={`Pay rate for ${st.name}`} />
+                    <select value={st.payPer ?? 'class'} onChange={(e) => update(st.id, { payPer: e.target.value as 'class' | 'attendee' })} aria-label={`Pay basis for ${st.name}`}>
+                      <option value="class">/ class</option>
+                      <option value="attendee">/ attendee</option>
+                    </select>
+                  </td>
+                  <td className="hide-sm"><input type="checkbox" checked={st.showOnSite} onChange={(e) => update(st.id, { showOnSite: e.target.checked })} aria-label={`Show ${st.name} on booking page`} /></td>
                   <td className="num">{upcoming}</td>
                   <td>
                     <button

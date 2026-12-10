@@ -43,6 +43,9 @@ export interface Staff {
   role: 'Instructor' | 'Front desk' | 'Manager'
   email: string
   showOnSite: boolean
+  /** Pay for the payroll report: a flat amount per class taught, or per member who attended. Missing = unset. */
+  payRate?: number
+  payPer?: 'class' | 'attendee'
 }
 
 export interface User {
@@ -121,6 +124,9 @@ export interface Order {
   createdAt: string
   /** Code the member put on their DuitNow transfer so the studio can match it in its bank app. */
   reference?: string
+  /** Set on a merchandise sale (not a package): which product, and how many. */
+  productId?: string
+  qty?: number
 }
 
 export interface Booking {
@@ -154,6 +160,14 @@ export interface PromoCode {
   uses: number
 }
 
+/** A retail product the studio sells at the front desk (water, grip socks, apparel). */
+export interface Product {
+  id: string
+  name: string
+  price: number
+  active: boolean
+}
+
 export interface State {
   version: 2
   studio: Studio
@@ -167,6 +181,7 @@ export interface State {
   memberPackages: MemberPackage[]
   orders: Order[]
   promoCodes: PromoCode[]
+  products: Product[]
 }
 
 export class BookingError extends Error {}
@@ -487,6 +502,83 @@ export const markOrderPaid = (state: State, orderId: string, method: PaymentMeth
   orders: state.orders.map((o) => (o.id === orderId ? { ...o, paid: true, method } : o)),
 })
 
+/** Correct a sale after the fact: its payment method, amount collected, and paid state. */
+export function editOrder(state: State, orderId: string, patch: { method: PaymentMethod; net: number; paid: boolean }): State {
+  const order = state.orders.find((o) => o.id === orderId)
+  if (!order) throw new BookingError('That sale no longer exists.')
+  if (patch.net < 0) throw new BookingError('Amount cannot be negative.')
+  return { ...state, orders: state.orders.map((o) => (o.id === orderId ? { ...o, ...patch } : o)) }
+}
+
+/**
+ * Voids a sale: removes the order and the package it bought, frees any promo use, and cancels any bookings
+ * that were made with that package (they can't stand once the package is gone). Use to undo a wrong sale.
+ */
+export function voidOrder(state: State, orderId: string): State {
+  const order = state.orders.find((o) => o.id === orderId)
+  if (!order) throw new BookingError('That sale no longer exists.')
+  const pkg = state.memberPackages.find((p) => p.orderId === orderId)
+  const now = new Date().toISOString()
+  return {
+    ...state,
+    orders: state.orders.filter((o) => o.id !== orderId),
+    memberPackages: state.memberPackages.filter((p) => p.orderId !== orderId),
+    bookings: pkg
+      ? state.bookings.map((b) =>
+          b.packageId === pkg.id && (b.status === 'booked' || b.status === 'waitlisted')
+            ? { ...b, status: 'cancelled', cancelledAt: now }
+            : b,
+        )
+      : state.bookings,
+    promoCodes: order.promo
+      ? state.promoCodes.map((p) => (p.code === order.promo ? { ...p, uses: Math.max(0, p.uses - 1) } : p))
+      : state.promoCodes,
+  }
+}
+
+/** Add or update a retail product. */
+export function saveProduct(state: State, product: Product): State {
+  if (!product.name.trim()) throw new BookingError('Give the product a name.')
+  if (product.price < 0) throw new BookingError('Price cannot be negative.')
+  const exists = state.products.some((p) => p.id === product.id)
+  return {
+    ...state,
+    products: exists ? state.products.map((p) => (p.id === product.id ? product : p)) : [...state.products, product],
+  }
+}
+
+export const removeProduct = (state: State, id: string): State => ({ ...state, products: state.products.filter((p) => p.id !== id) })
+
+/** Records a merchandise sale as an order (no package, no credits). `userId` is '' for a walk-in. */
+export function sellProduct(
+  state: State,
+  productId: string,
+  input: { userId?: string; method?: PaymentMethod; paid?: boolean; qty?: number } = {},
+  now = new Date(),
+): State {
+  const product = state.products.find((p) => p.id === productId)
+  if (!product) throw new BookingError('That product no longer exists.')
+  const qty = Math.max(1, Math.floor(input.qty ?? 1))
+  const net = product.price * qty
+  const order: Order = {
+    id: newId(),
+    userId: input.userId ?? '',
+    optionId: '',
+    name: qty > 1 ? `${product.name} ×${qty}` : product.name,
+    price: net,
+    discount: 0,
+    net,
+    promo: '',
+    method: input.method ?? (net === 0 ? 'Complimentary' : 'Cash'),
+    source: 'Front desk',
+    paid: input.paid ?? true,
+    createdAt: now.toISOString(),
+    productId,
+    qty,
+  }
+  return { ...state, orders: [...state.orders, order] }
+}
+
 export function savePackageOption(state: State, option: PackageOption): State {
   if (!option.name.trim()) throw new BookingError('Give the package a name.')
   if (option.classes < 1) throw new BookingError('A package needs at least 1 credit.')
@@ -576,6 +668,28 @@ export function setClassTypeCredits(state: State, typeId: string, credits: numbe
 }
 
 /** Removes a class and returns the credits to everyone holding a confirmed spot. */
+/**
+ * Edits a single class/appointment. Time, instructor, room, duration, capacity, class type and credit cost
+ * can all change, even after people have booked. Capacity can't drop below the number already booked.
+ * Members who already booked keep the credits they paid; the new cost applies only to future bookings.
+ */
+export function editSession(state: State, sessionId: string, draft: SessionDraft): State {
+  getSession(state, sessionId) // throws if the class no longer exists
+  if (!draft.title.trim()) throw new BookingError('Pick a class.')
+  if (!draft.instructor.trim()) throw new BookingError('Pick an instructor.')
+  if (Number.isNaN(new Date(draft.start).getTime())) throw new BookingError('Pick a valid start time.')
+  if (draft.durationMin < 5) throw new BookingError('Duration must be at least 5 minutes.')
+  if (draft.cost < 0) throw new BookingError('Credits cannot be negative.')
+  const booked = activeBookings(state, sessionId).length
+  if (draft.capacity < Math.max(1, booked)) {
+    throw new BookingError(booked ? `Capacity can't be below the ${booked} already booked.` : 'Capacity must be at least 1.')
+  }
+  return {
+    ...state,
+    sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, ...draft, id: s.id, seriesId: s.seriesId } : s)),
+  }
+}
+
 export function removeSession(state: State, sessionId: string, now = new Date()): State {
   const session = getSession(state, sessionId)
   let memberPackages = state.memberPackages
