@@ -66,13 +66,21 @@ const s = seedState(new Date())
 s.studio = { ...s.studio, bannerText: 'New Reformer classes added for the new year!', bannerActive: true }
 const sid = s.studio.id
 // Logins (password demo1234) whose uid matches the demo records.
-for (const [localId, email, displayName] of [['u-owner', 'owner@aerelle.test', 'Studio Owner'], ['u-demo', 'member@aerelle.test', 'Alex Morgan']]) {
+for (const [localId, email, displayName] of [
+  ['u-owner', 'owner@aerelle.test', 'Studio Owner'], ['u-demo', 'member@aerelle.test', 'Alex Morgan'],
+  ['u-fd', 'frontdesk@aerelle.test', 'Dana Desk'], ['u-ins', 'coach@aerelle.test', 'Ravi Coach'],
+  ['u-mgr', 'manager@aerelle.test', 'Mia Manager'],
+]) {
   await post(`${AUTH}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts`, { localId, email, password: 'demo1234', displayName, emailVerified: true })
 }
 const writes: object[] = []
 const put = (p: string, data: Record<string, unknown>) => writes.push({ update: { name: name(p), fields: fields({ ...data, studioId: sid }) } })
 put(`studios/${sid}`, { ...s.studio, classTypes: s.classTypes, staff: s.staff, packageOptions: s.packageOptions, ownerUids: ['u-owner'] })
 put(`slugs/${s.studio.slug}`, { studioId: sid, createdBy: 'u-owner' })
+// Staff logins: a front desk and an instructor already granted, and a pending manager invite to accept.
+put(`studios/${sid}/access/u-fd`, { userId: 'u-fd', role: 'frontdesk', email: 'frontdesk@aerelle.test', name: 'Dana Desk', grantedAt: new Date().toISOString() })
+put(`studios/${sid}/access/u-ins`, { userId: 'u-ins', role: 'instructor', email: 'coach@aerelle.test', name: 'Ravi Coach', grantedAt: new Date().toISOString() })
+put(`studios/${sid}/invites/manager_aerelle_test`, { email: 'manager@aerelle.test', role: 'manager' })
 for (const t of searchTokens(s.studio.name)) put(`searchIndex/${t}/studios/${sid}`, { sid, slug: s.studio.slug, name: s.studio.name, location: s.studio.location })
 for (const u of s.users) { const { passwordHash: _p, ...rest } = u; put(`studios/${sid}/members/${u.id}`, { ...rest, email: u.email.toLowerCase(), claimed: true }) }
 for (const x of s.sessions) {

@@ -25,6 +25,17 @@ service cloud.firestore {
     }
     function studio(sid) { return get(/databases/$(database)/documents/studios/$(sid)).data; }
     function isOwner(sid) { return signedIn() && uid() in studio(sid).ownerUids; }
+
+    // Staff access: the studio's owner grants roles to other accounts (stored at studios/{sid}/access/{uid}).
+    // A manager can run everything but staff/ownership; front desk runs the desk; an instructor checks people
+    // in. Owners can do it all. These tiers are mirrored in the admin app.
+    function accessDoc(sid) { return /databases/$(database)/documents/studios/$(sid)/access/$(uid()); }
+    function roleAt(sid) {
+      return isOwner(sid) ? 'owner' : (signedIn() && exists(accessDoc(sid)) ? get(accessDoc(sid)).data.role : '');
+    }
+    function isManager(sid) { let r = roleAt(sid); return r == 'owner' || r == 'manager'; }
+    function isOperator(sid) { let r = roleAt(sid); return r == 'owner' || r == 'manager' || r == 'frontdesk'; }
+    function isStaff(sid) { return roleAt(sid) != ''; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
     function unchanged(key) { return !(key in changed()); }
 
@@ -99,15 +110,16 @@ service cloud.firestore {
       allow get: if true;
       allow list: if false;
       allow create: if signedIn() && request.resource.data.ownerUids == [uid()] && request.resource.data.id == sid;
-      allow update: if isOwner(sid) && request.resource.data.ownerUids.size() > 0 && unchanged('id') && unchanged('slug');
+      allow update: if isManager(sid) && (isOwner(sid) || unchanged('ownerUids'))
+        && request.resource.data.ownerUids.size() > 0 && unchanged('id') && unchanged('slug');
       allow delete: if false;
 
       // Timetable. booked[] and waitlist[] hold booking ids, in the order spots were taken.
       // Owners manage everything; a member may only add or remove one of their own bookings.
       match /sessions/{id} {
         allow read: if true;
-        allow create, delete: if isOwner(sid);
-        allow update: if isOwner(sid) || (signedIn() && changed().hasOnly(['booked', 'waitlist']) && selfOnly());
+        allow create, delete: if isOperator(sid);
+        allow update: if isOperator(sid) || (signedIn() && changed().hasOnly(['booked', 'waitlist']) && selfOnly());
 
         function selfOnly() {
           let before = resource.data;
@@ -129,80 +141,105 @@ service cloud.firestore {
       }
 
       match /members/{memberId} {
-        allow read: if isOwner(sid) || (signedIn() && memberId == uid())
+        allow read: if isStaff(sid) || (signedIn() && memberId == uid())
           || (verifiedEmail() != null && resource.data.email.lower() == verifiedEmail());
-        allow create: if isOwner(sid)
+        allow create: if isOperator(sid)
           || (signedIn() && memberId == uid() && request.resource.data.role == 'member' && request.resource.data.id == uid());
-        allow update: if isOwner(sid)
+        allow update: if isOperator(sid)
           || (signedIn() && memberId == uid() && unchanged('role') && unchanged('id'));
         // A placeholder can be removed by the person claiming it, once its records are moved.
-        allow delete: if isOwner(sid) || (memberId != uid() && claimable(sid, memberId));
+        allow delete: if isOperator(sid) || (memberId != uid() && claimable(sid, memberId));
       }
 
       match /bookings/{id} {
-        allow read: if isOwner(sid) || (signedIn() && resource.data.userId == uid()) || claimable(sid, resource.data.userId);
+        allow read: if isStaff(sid) || (signedIn() && resource.data.userId == uid()) || claimable(sid, resource.data.userId);
         // A confirmed booking spends a credit at the class's real cost (see packages); a waitlist spot does
         // not, and a genuinely free (0-credit) class spends nothing. Credits must equal the class's cost, so
         // nobody can book a paid class "for free" by claiming 0 credits.
-        allow create: if isOwner(sid)
+        allow create: if isOperator(sid)
           || (signedIn() && request.resource.data.userId == uid()
               && (request.resource.data.status == 'waitlisted' || confirmedSpend(sid, request.resource.data, id)));
         // Members may cancel or leave a waitlist (credits unchanged), or claim a freed spot (waitlisted ->
         // booked), which spends a credit the same way a new booking does. No other credit change is allowed.
-        allow update: if isOwner(sid)
+        allow update: if isOperator(sid)
+          || (isStaff(sid) && changed().hasOnly(['attendance']))
           || (signedIn() && resource.data.userId == uid() && unchanged('userId') && unchanged('sessionId') && unchanged('attendance')
               && (unchanged('credits')
                   || (resource.data.status == 'waitlisted' && request.resource.data.status == 'booked'
                       && confirmedSpend(sid, request.resource.data, id))))
           || isClaim(sid);
-        allow delete: if isOwner(sid);
+        allow delete: if isOperator(sid);
       }
 
       // Members can't give themselves classes: a new package from a member must be unpaid-backed (see orders),
       // start full, and afterwards only its remaining count may move within 0..total.
       match /packages/{id} {
-        allow read: if isOwner(sid) || (signedIn() && resource.data.userId == uid()) || claimable(sid, resource.data.userId);
-        allow create: if isOwner(sid)
+        allow read: if isStaff(sid) || (signedIn() && resource.data.userId == uid()) || claimable(sid, resource.data.userId);
+        allow create: if isOperator(sid)
           || (signedIn() && request.resource.data.userId == uid() && request.resource.data.remaining == request.resource.data.total
               && newUnpaidOrderOf(sid, request.resource.data.orderId));
-        allow update: if isOwner(sid)
+        allow update: if isOperator(sid)
           || (signedIn() && resource.data.userId == uid() && memberCreditChange(sid, id))
           || isClaim(sid);
-        allow delete: if isOwner(sid);
+        allow delete: if isOperator(sid);
       }
 
       // Online orders from members are always unpaid until the studio marks them paid.
       match /orders/{id} {
-        allow read: if isOwner(sid) || (signedIn() && resource.data.userId == uid()) || claimable(sid, resource.data.userId);
-        allow create: if isOwner(sid)
+        allow read: if isStaff(sid) || (signedIn() && resource.data.userId == uid()) || claimable(sid, resource.data.userId);
+        allow create: if isOperator(sid)
           || (signedIn() && request.resource.data.userId == uid() && request.resource.data.paid == false && request.resource.data.source == 'Online');
-        allow update: if isOwner(sid) || isClaim(sid);
-        allow delete: if isOwner(sid);
+        allow update: if isOperator(sid) || isClaim(sid);
+        allow delete: if isOperator(sid);
       }
 
       match /ratings/{id} {
         allow read: if true;
         allow create: if signedIn() && request.resource.data.userId == uid()
           && request.resource.data.stars is int && request.resource.data.stars >= 1 && request.resource.data.stars <= 5;
-        allow update: if isOwner(sid) || isClaim(sid);
-        allow delete: if isOwner(sid);
+        allow update: if isOperator(sid) || isClaim(sid);
+        allow delete: if isOperator(sid);
       }
 
       // The studio's DuitNow QR (a small image) that members pay to at checkout.
       match /payment/{id} {
         allow read: if true;
-        allow create, update: if isOwner(sid) && id == 'duitnow' && request.resource.data.keys().hasOnly(['qr', 'updatedAt'])
+        allow create, update: if isManager(sid) && id == 'duitnow' && request.resource.data.keys().hasOnly(['qr', 'updatedAt'])
           && request.resource.data.qr is string && request.resource.data.qr.size() < 700000
           && request.resource.data.qr.matches('data:image/(png|jpeg|webp);base64,.*');
-        allow delete: if isOwner(sid);
+        allow delete: if isManager(sid);
       }
 
       match /promos/{id} {
         allow read: if signedIn();
-        allow create, delete: if isOwner(sid);
+        allow create, delete: if isOperator(sid);
         // Members may only count a use when they redeem it.
-        allow update: if isOwner(sid)
+        allow update: if isOperator(sid)
           || (signedIn() && changed().hasOnly(['uses']) && request.resource.data.uses == resource.data.uses + 1 && resource.data.active == true);
+      }
+
+      // Staff access grants. A manager can see who has access; only the owner can grant, change or revoke it.
+      // A person accepts an invite by creating their own grant (same uid) that matches a pending invite for
+      // their verified email, then removing that invite in the same write.
+      match /access/{personId} {
+        allow read: if isManager(sid) || (signedIn() && personId == uid());
+        allow create: if isOwner(sid)
+          || (signedIn() && personId == uid() && request.resource.data.userId == uid()
+              && acceptsInvite(sid, request.resource.data.role, request.resource.data.fromInvite));
+        allow update, delete: if isOwner(sid);
+
+        function acceptsInvite(sid, role, inviteId) {
+          let inv = /databases/$(database)/documents/studios/$(sid)/invites/$(inviteId);
+          return verifiedEmail() != null && exists(inv) && get(inv).data.email == verifiedEmail() && get(inv).data.role == role;
+        }
+      }
+
+      // Pending invites, keyed by the invited email, found by the invitee via the collection-group rule below.
+      // Only the owner creates or changes them; the invitee may remove their own once accepted.
+      match /invites/{inviteId} {
+        allow read: if isManager(sid) || (verifiedEmail() != null && resource.data.email == verifiedEmail());
+        allow create, update: if isOwner(sid) && request.resource.data.role in ['manager', 'frontdesk', 'instructor'];
+        allow delete: if isOwner(sid) || (verifiedEmail() != null && resource.data.email == verifiedEmail());
       }
     }
 
@@ -224,6 +261,13 @@ service cloud.firestore {
     }
     match /{path=**}/members/{memberId} {
       allow read: if (signedIn() && resource.data.id == uid()) || (verifiedEmail() != null && resource.data.email == verifiedEmail());
+    }
+    // A person's own staff access across studios, and any invites waiting for their verified email.
+    match /{path=**}/access/{personId} {
+      allow read: if signedIn() && resource.data.userId == uid();
+    }
+    match /{path=**}/invites/{inviteId} {
+      allow read: if verifiedEmail() != null && resource.data.email == verifiedEmail();
     }
   }
 }

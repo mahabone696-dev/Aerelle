@@ -5,7 +5,7 @@ import {
   KeyRound, Layers, Megaphone, UserRound, Package, Plus, Receipt, RotateCcw, Search, Settings as SettingsIcon, ShoppingBag, Star, Tag, Ticket, Users, X,
 } from 'lucide-react'
 import { StudioScope, usePlatform, useStore } from './lib/store'
-import { averageRating, canRate, classesLeft, type Role } from './lib/model'
+import { averageRating, can, canRate, classesLeft, ROLE_LABEL, type AdminRole, type Capability, type Role } from './lib/model'
 import { homeFor, roleIn, studioBySlug, studiosFor, type CreditSummary } from './lib/platform'
 import { link, navigate, safeNext, setStudioBase, useRoute, type Route } from './lib/router'
 import { fmtDate, money, plural } from './lib/format'
@@ -41,6 +41,13 @@ const PUBLIC_PATHS = new Set(['/schedule', '/credits'])
 /** The student portal opens on Find a studio. */
 const STUDENT_HOME = '/find'
 const studioHome = (slug: string, role: Role) => `/s/${slug}${role === 'owner' ? '/overview' : '/schedule'}`
+/** Each admin page needs a capability, so a staff role only reaches the pages its role allows. */
+const PATH_CAP: Record<string, Capability> = {
+  '/overview': 'overview', '/schedule': 'schedule', '/members': 'members',
+  '/packages': 'sell', '/shop': 'sell', '/reports': 'reports', '/rating': 'moderate', '/settings': 'settings',
+}
+const adminPaths = (role: AdminRole) => new Set(Object.keys(PATH_CAP).filter((p) => can(role, PATH_CAP[p])))
+const adminHome = (slug: string, role: AdminRole) => `/s/${slug}/${can(role, 'overview') ? 'overview' : 'schedule'}`
 
 interface Tab {
   path: string
@@ -52,7 +59,7 @@ interface Tab {
 
 export function App() {
   const route = useRoute()
-  const { platform, account, joinStudio, ready: storeReady, setActiveStudio, setViewSlug, setStudentView, resolvedSlug, activeReady } = usePlatform()
+  const { platform, account, joinStudio, ready: storeReady, setActiveStudio, setViewSlug, setStudentView, resolvedSlug, activeReady, activeRole } = usePlatform()
   setStudioBase(route.studio)
   const studio = route.studio ? studioBySlug(platform, route.studio) : undefined
   const portal = usePortal()
@@ -60,6 +67,8 @@ export function App() {
   const realRole = account && studio ? roleIn(studio, account.id) : null
   // An owner who chose the student portal uses this studio like any member.
   const role = realRole === 'owner' && portal === 'student' ? 'member' : realRole
+  // Admin access at this studio: owner (from membership) or a granted staff role (from the store).
+  const admin: AdminRole | null = portal === 'student' ? null : role === 'owner' ? 'owner' : activeRole && activeRole !== 'owner' ? activeRole : null
   const home = !account ? '/studios' : portal === 'student' ? STUDENT_HOME : homeFor(platform, account.id)
   const isLogin = ['/login', '/signup', '/studio/login', '/studio/signup'].includes(route.full)
   const studioId = studio?.studio.id ?? null
@@ -91,6 +100,8 @@ export function App() {
         const signIn = PATHS.owner.has(route.path) && !PATHS.member.has(route.path) ? '/studio/login' : '/login'
         if (!PUBLIC_PATHS.has(route.path)) navigate(`${signIn}?next=${encodeURIComponent(route.full + (query ? `?${query}` : ''))}`)
       }
+      // Staff (and owners) land in the admin, scoped to the pages their role allows.
+      else if (admin) { if (!adminPaths(admin).has(route.path)) navigate(adminHome(studio.studio.slug, admin)) }
       else if (!role) joinStudio(studio.studio.id) // opening a studio you're not in yet makes you a member
       else if (!PATHS[role].has(route.path)) navigate(studioHome(studio.studio.slug, role))
     } else if (route.full === '/new-studio') {
@@ -122,8 +133,10 @@ export function App() {
         <Loading />
       ) : studio && !account && PUBLIC_PATHS.has(route.path) ? (
         <StudioScope studio={studio}><PublicShell route={route} /></StudioScope>
+      ) : studio && admin && adminPaths(admin).has(route.path) ? (
+        <StudioScope studio={studio}><AdminShell route={route} role={admin} /></StudioScope>
       ) : studio && role && PATHS[role].has(route.path) ? (
-        <StudioScope studio={studio}>{role === 'owner' ? <AdminShell route={route} /> : <MemberShell route={route} />}</StudioScope>
+        <StudioScope studio={studio}>{role === 'owner' ? <AdminShell route={route} role="owner" /> : <MemberShell route={route} />}</StudioScope>
       ) : route.full === '/profile' && account ? (
         <Profile />
       ) : route.full === '/find' && account ? (
@@ -187,23 +200,25 @@ function Notice() {
 
 // ---------- Studio owner ----------
 
-function AdminShell({ route }: { route: Route }) {
+function AdminShell({ route, role }: { route: Route; role: AdminRole }) {
   const { state } = useStore()
   const [drawer, setDrawer] = useState(false)
   useEffect(() => setDrawer(false), [route.path])
   const rating = averageRating(state)
 
-  const tabs: Tab[] = [
-    { path: '/overview', label: 'Overview', icon: LayoutDashboard, render: () => <Overview /> },
-    { path: '/schedule', label: 'Schedule', icon: CalendarDays, render: () => <Manage route={route} /> },
-    { path: '/members', label: 'Members', icon: Users, render: () => <Members route={route} /> },
-    { path: '/packages', label: 'Packages', icon: Package, render: () => <PackagesAdmin /> },
-    { path: '/shop', label: 'Merchandise', icon: ShoppingBag, render: () => <Shop /> },
-    { path: '/reports', label: 'Reports', icon: BarChart3, render: () => <Reports /> },
-    { path: '/rating', label: 'Studio rating', icon: Star, badge: rating ? rating.average.toFixed(1) : undefined, render: () => <Reviews /> },
-    { path: '/settings', label: 'Settings', icon: SettingsIcon, render: () => <Settings /> },
+  const allTabs: (Tab & { cap: Capability; group: 'Studio' | 'Insights' | 'Account' })[] = [
+    { path: '/overview', label: 'Overview', icon: LayoutDashboard, cap: 'overview', group: 'Studio', render: () => <Overview /> },
+    { path: '/schedule', label: 'Schedule', icon: CalendarDays, cap: 'schedule', group: 'Studio', render: () => <Manage route={route} /> },
+    { path: '/members', label: 'Members', icon: Users, cap: 'members', group: 'Studio', render: () => <Members route={route} /> },
+    { path: '/packages', label: 'Packages', icon: Package, cap: 'sell', group: 'Studio', render: () => <PackagesAdmin /> },
+    { path: '/shop', label: 'Merchandise', icon: ShoppingBag, cap: 'sell', group: 'Studio', render: () => <Shop /> },
+    { path: '/reports', label: 'Reports', icon: BarChart3, cap: 'reports', group: 'Insights', render: () => <Reports /> },
+    { path: '/rating', label: 'Studio rating', icon: Star, cap: 'moderate', group: 'Insights', badge: rating ? rating.average.toFixed(1) : undefined, render: () => <Reviews /> },
+    { path: '/settings', label: 'Settings', icon: SettingsIcon, cap: 'settings', group: 'Account', render: () => <Settings /> },
   ]
+  const tabs = allTabs.filter((t) => can(role, t.cap))
   const current = tabs.find((t) => t.path === route.path)
+  const groups = ['Studio', 'Insights', 'Account'] as const
 
   return (
     <div className="admin">
@@ -213,12 +228,17 @@ function AdminShell({ route }: { route: Route }) {
           <button className="icon-btn only-mobile" onClick={() => setDrawer(false)} aria-label="Close menu"><X size={18} /></button>
         </div>
         <nav>
-          <span className="nav-label">Studio</span>
-          {tabs.slice(0, 5).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
-          <span className="nav-label">Insights</span>
-          {tabs.slice(5, 7).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
-          <span className="nav-label">Account</span>
-          {tabs.slice(7).map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
+          {groups.map((g) => {
+            const group = tabs.filter((t) => t.group === g)
+            if (!group.length) return null
+            return (
+              <div key={g}>
+                <span className="nav-label">{g}</span>
+                {group.map((t) => <NavItem key={t.path} tab={t} active={route.path === t.path} />)}
+              </div>
+            )
+          })}
+          {role !== 'owner' && <span className="nav-label role-badge">{ROLE_LABEL[role]}</span>}
         </nav>
         <div className="sidebar-foot">
           <Logo size={16} /> <span className="tiny muted">Powered by</span> <strong className="tiny">Aerelle</strong>
@@ -231,9 +251,9 @@ function AdminShell({ route }: { route: Route }) {
           <button className="icon-btn only-mobile" onClick={() => setDrawer(true)} aria-label="Open menu"><Menu size={20} /></button>
           <GlobalSearch />
           <div className="header-actions">
-            <a className="btn primary hide-sm" href={link('/schedule?add=1')}><CalendarCheck size={16} /> Add class</a>
+            {can(role, 'editSchedule') && <a className="btn primary hide-sm" href={link('/schedule?add=1')}><CalendarCheck size={16} /> Add class</a>}
             <Alerts />
-            <UserMenu role="owner" />
+            <UserMenu role={role} />
           </div>
         </header>
         <main className="admin-content" key={route.full}>
@@ -391,7 +411,7 @@ function Alerts() {
 }
 
 /** Account menu; `role` is the person's role in the studio being shown, if any. */
-export function UserMenu({ role }: { role?: Role }) {
+export function UserMenu({ role }: { role?: AdminRole | Role }) {
   const { account, logout, resetDemo, mode, resetPassword } = usePlatform()
   const portal = usePortal()
   const [resetSent, setResetSent] = useState(false)
@@ -406,7 +426,7 @@ export function UserMenu({ role }: { role?: Role }) {
         <span className="avatar">{initials(account.name)}</span>
         <span className="hide-sm">
           <strong className="small block">{account.name}</strong>
-          <span className="muted tiny">{role === 'owner' ? 'Owner' : role === 'member' ? 'Member' : account.email}</span>
+          <span className="muted tiny">{role === 'member' ? 'Member' : role ? ROLE_LABEL[role] : account.email}</span>
         </span>
         <ChevronDown size={16} className="hide-sm" />
       </summary>

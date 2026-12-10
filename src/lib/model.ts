@@ -2,6 +2,33 @@
 // or throws a BookingError with a message that can be shown to the user.
 
 export type Role = 'member' | 'owner'
+
+/** Admin roles a studio can grant. 'owner' is the account that created the studio (and any co-owner). */
+export type StaffRole = 'manager' | 'frontdesk' | 'instructor'
+export type AdminRole = 'owner' | StaffRole
+export const STAFF_ROLES: StaffRole[] = ['manager', 'frontdesk', 'instructor']
+export const ROLE_LABEL: Record<AdminRole, string> = {
+  owner: 'Owner', manager: 'Manager', frontdesk: 'Front desk', instructor: 'Instructor',
+}
+
+/** One person's admin access to a studio, granted by the owner. Stored at studios/{sid}/access/{uid}. */
+export interface AccessGrant {
+  userId: string
+  role: StaffRole
+  email: string
+  name: string
+  grantedAt: string
+}
+
+/** What each admin role is allowed to do. The security rules enforce the same tiers. */
+export type Capability = 'overview' | 'checkin' | 'schedule' | 'editSchedule' | 'members' | 'sell' | 'moderate' | 'reports' | 'settings' | 'manageStaff'
+const CAPS: Record<AdminRole, Capability[]> = {
+  owner: ['overview', 'checkin', 'schedule', 'editSchedule', 'members', 'sell', 'moderate', 'reports', 'settings', 'manageStaff'],
+  manager: ['overview', 'checkin', 'schedule', 'editSchedule', 'members', 'sell', 'moderate', 'reports', 'settings'],
+  frontdesk: ['overview', 'checkin', 'schedule', 'editSchedule', 'members', 'sell', 'moderate'],
+  instructor: ['overview', 'checkin', 'schedule'],
+}
+export const can = (role: AdminRole | null | undefined, cap: Capability) => !!role && CAPS[role].includes(cap)
 export type PaymentMethod = 'Card' | 'Online banking' | 'Cash' | 'Bank transfer' | 'Complimentary' | 'Pay at studio' | 'DuitNow'
 export type OrderSource = 'Online' | 'Front desk'
 export type BookingStatus = 'booked' | 'waitlisted' | 'cancelled' | 'late-cancelled'

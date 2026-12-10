@@ -1,20 +1,102 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Megaphone } from 'lucide-react'
+import { Megaphone, Trash2 } from 'lucide-react'
 import { usePlatform, useStore } from '../lib/store'
-import { BookingError, credits, groupsOf, newId, setClassTypeCredits, type Staff, type Studio } from '../lib/model'
+import { BookingError, credits, groupsOf, newId, ROLE_LABEL, setClassTypeCredits, STAFF_ROLES, type AccessGrant, type Staff, type StaffRole, type Studio } from '../lib/model'
 
 export function Settings() {
+  const { activeRole } = usePlatform()
   return (
     <section>
       <header className="page-head">
         <h1>Settings</h1>
       </header>
       <StudioForm />
+      {activeRole === 'owner' && <StaffAccess />}
       <BannerSettings />
       <DuitNowSettings />
       <ClassTypes />
       <StaffList />
     </section>
+  )
+}
+
+/**
+ * Staff logins: the owner invites people by email and gives each a role. They sign in to the admin with
+ * only what their role allows. Managers run everything but staff and ownership; front desk runs the desk;
+ * instructors check people in.
+ */
+function StaffAccess() {
+  const { state } = useStore()
+  const { staffAccess, inviteStaff, revokeStaff, cancelInvite } = usePlatform()
+  const sid = state.studio.id
+  const [data, setData] = useState<{ grants: AccessGrant[]; invites: { id: string; email: string; role: StaffRole }[] } | null>(null)
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState<StaffRole>('frontdesk')
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const reload = () => staffAccess(sid).then(setData).catch(() => setData({ grants: [], invites: [] }))
+  useEffect(() => { reload() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [sid])
+
+  async function invite(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    const err = await inviteStaff(sid, email, role)
+    setBusy(false)
+    if (err) return setMsg({ ok: false, text: err })
+    setEmail('')
+    setMsg({ ok: true, text: `Invited ${email.trim()}. They get access the next time they sign in.` })
+    reload()
+  }
+  async function remove(fn: Promise<string | null>, ok: string) {
+    const err = await fn
+    setMsg(err ? { ok: false, text: err } : { ok: true, text: ok })
+    reload()
+  }
+
+  return (
+    <>
+      <h2>Staff logins</h2>
+      <p className="muted small">
+        Invite people to help run {state.studio.name}. They sign in with their own account and see only what their role allows.
+        Only you (the owner) can manage staff.
+      </p>
+      <form className="card form-grid" onSubmit={invite}>
+        <label className="span2">Email<input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setMsg(null) }} placeholder="person@email.com" /></label>
+        <label>
+          Role
+          <select value={role} onChange={(e) => setRole(e.target.value as StaffRole)}>
+            {STAFF_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
+        </label>
+        <div className="actions end"><button className="btn primary" disabled={busy}>Send invite</button></div>
+        <p className="muted tiny full">
+          <strong>Manager</strong>: everything but staff & studio ownership · <strong>Front desk</strong>: members, bookings, sales, check-in · <strong>Instructor</strong>: check-in only.
+        </p>
+        {msg && <p className={`${msg.ok ? 'ok' : 'error'} small full`} role="status">{msg.text}</p>}
+      </form>
+
+      {data && (data.grants.length > 0 || data.invites.length > 0) && (
+        <div className="card">
+          <ul className="rows">
+            {data.grants.map((g) => (
+              <li key={g.userId} className="row bare">
+                <div><strong>{g.name || g.email}</strong><p className="muted small">{g.email}</p></div>
+                <span className="badge">{ROLE_LABEL[g.role]}</span>
+                <button className="btn ghost sm" onClick={() => remove(revokeStaff(sid, g.userId), `Removed ${g.name || g.email}.`)}><Trash2 size={14} /> Remove</button>
+              </li>
+            ))}
+            {data.invites.map((i) => (
+              <li key={i.id} className="row bare">
+                <div><strong>{i.email}</strong><p className="muted small">Invited · not signed in yet</p></div>
+                <span className="badge waitlisted">{ROLE_LABEL[i.role]}</span>
+                <button className="btn ghost sm" onClick={() => remove(cancelInvite(sid, i.id), `Cancelled the invite for ${i.email}.`)}>Cancel</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   )
 }
 

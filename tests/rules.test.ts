@@ -282,3 +282,57 @@ describe('claiming records a studio added before sign-up', () => {
     await assertSucceeds(deleteDoc(doc(carol(true), `studios/${A}/members/ph1`)))
   })
 })
+
+describe('staff access', () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, `studios/${A}/access/mgr`), { userId: 'mgr', role: 'manager', email: 'm@x.test', name: 'Mgr', grantedAt: 't' })
+      await setDoc(doc(db, `studios/${A}/access/fd`), { userId: 'fd', role: 'frontdesk', email: 'f@x.test', name: 'Fd', grantedAt: 't' })
+      await setDoc(doc(db, `studios/${A}/access/ins`), { userId: 'ins', role: 'instructor', email: 'i@x.test', name: 'Ins', grantedAt: 't' })
+    })
+  })
+  const member = { id: 'newm', userId: 'newm', role: 'member', email: 'newm@x.test', name: 'New' }
+
+  it('manager runs operations and edits settings, but cannot manage staff or owners', async () => {
+    await assertSucceeds(setDoc(doc(as('mgr'), `studios/${A}/members/newm`), member))
+    await assertSucceeds(setDoc(doc(as('mgr'), `studios/${A}/sessions/s9`), { id: 's9', capacity: 5, cost: 1, booked: [], waitlist: [] }))
+    await assertSucceeds(updateDoc(doc(as('mgr'), `studios/${A}`), { description: 'new tagline' }))
+    await assertFails(updateDoc(doc(as('mgr'), `studios/${A}`), { ownerUids: ['ownerA', 'mgr'] }))
+    await assertFails(setDoc(doc(as('mgr'), `studios/${A}/access/evil`), { userId: 'evil', role: 'manager', email: 'e@x.test', name: 'E', grantedAt: 't' }))
+  })
+  it('front desk runs the desk but cannot change settings', async () => {
+    await assertSucceeds(setDoc(doc(as('fd'), `studios/${A}/members/newm`), member))
+    await assertSucceeds(setDoc(doc(as('fd'), `studios/${A}/sessions/s9`), { id: 's9', capacity: 5, cost: 1, booked: [], waitlist: [] }))
+    await assertFails(updateDoc(doc(as('fd'), `studios/${A}`), { description: 'nope' }))
+    await assertFails(setDoc(doc(as('fd'), `studios/${A}/payment/duitnow`), { qr: 'data:image/png;base64,iVBORw0KGgo=', updatedAt: 't' }))
+  })
+  it('instructor may read and mark attendance only', async () => {
+    await assertSucceeds(getDoc(doc(as('ins'), `studios/${A}/members/alice`)))
+    await assertSucceeds(updateDoc(doc(as('ins'), `studios/${A}/bookings/b1`), { attendance: 'attended' }))
+    await assertFails(updateDoc(doc(as('ins'), `studios/${A}/bookings/b1`), { status: 'cancelled' }))
+    await assertFails(setDoc(doc(as('ins'), `studios/${A}/members/newm`), member))
+    await assertFails(setDoc(doc(as('ins'), `studios/${A}/sessions/s9`), { id: 's9', capacity: 5, cost: 1, booked: [], waitlist: [] }))
+  })
+  it('a signed-in person with no grant gets no admin access', async () => {
+    await assertFails(getDoc(doc(as('bob'), `studios/${A}/members/alice`)))
+    await assertFails(setDoc(doc(as('bob'), `studios/${A}/members/newm`), member))
+    await assertFails(updateDoc(doc(as('bob'), `studios/${A}`), { description: 'nope' }))
+  })
+  it('only the owner can grant, change or revoke access', async () => {
+    await assertSucceeds(setDoc(doc(as('ownerA'), `studios/${A}/access/mgr2`), { userId: 'mgr2', role: 'manager', email: 'm2@x.test', name: 'M2', grantedAt: 't' }))
+    await assertSucceeds(deleteDoc(doc(as('ownerA'), `studios/${A}/access/fd`)))
+    await assertFails(deleteDoc(doc(as('mgr'), `studios/${A}/access/ins`)))
+  })
+  it('an invited person accepts by claiming their grant and clearing the invite', async () => {
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), `studios/${A}/invites/newstaff-at-x`), { email: 'newstaff@x.test', role: 'frontdesk' }))
+    const good = env.authenticatedContext('newstaff', { email: 'newstaff@x.test', email_verified: true }).firestore()
+    const grant = { userId: 'newstaff', role: 'frontdesk', email: 'newstaff@x.test', name: 'N', grantedAt: 't', fromInvite: 'newstaff-at-x' }
+    await assertFails(setDoc(doc(good, `studios/${A}/access/newstaff`), { ...grant, role: 'manager' }))
+    const wrong = env.authenticatedContext('imposter', { email: 'imposter@x.test', email_verified: true }).firestore()
+    await assertFails(setDoc(doc(wrong, `studios/${A}/access/imposter`), { ...grant, userId: 'imposter' }))
+    await assertSucceeds(setDoc(doc(good, `studios/${A}/access/newstaff`), grant))
+    await assertSucceeds(deleteDoc(doc(good, `studios/${A}/invites/newstaff-at-x`)))
+  })
+})

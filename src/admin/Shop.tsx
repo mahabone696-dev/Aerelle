@@ -54,11 +54,13 @@ function SellForm({ onDone }: { onDone: (m: { ok: boolean; text: string }) => vo
   const cur = state.studio.currency
   const onSale = (state.products ?? []).filter((p) => p.active)
   const members = state.users.filter((u) => u.role === 'member').sort((a, b) => a.name.localeCompare(b.name))
-  const [productId, setProductId] = useState(onSale[0]?.id ?? '')
+  const [picked, setProductId] = useState('')
   const [qty, setQty] = useState('1')
   const [userId, setUserId] = useState('')
   const [method, setMethod] = useState<PaymentMethod>('Cash')
   const [paid, setPaid] = useState(true)
+  // Fall back to the first product on sale, so a newly added product is immediately sellable.
+  const productId = onSale.some((p) => p.id === picked) ? picked : onSale[0]?.id ?? ''
   const product = onSale.find((p) => p.id === productId)
   const total = product ? product.price * Math.max(1, +qty || 1) : 0
 

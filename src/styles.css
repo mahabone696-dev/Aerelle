@@ -1507,3 +1507,8 @@ body { background: #f7fbfe; }
 
 /* Merchandise sell form */
 .sell-form { margin-bottom: 1.25rem; }
+
+/* Staff logins */
+.nav-label.role-badge { margin-top: auto; color: #3b8ff0; font-weight: 700; }
+.card .rows .row.bare { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 0.6rem; padding: 0.55rem 0; border-top: 1px solid rgb(14 42 68 / 0.08); }
+.card .rows .row.bare:first-child { border-top: none; }

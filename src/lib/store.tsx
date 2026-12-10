@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { BookingError, newId, type State, type User } from './model'
+import { BookingError, newId, type AccessGrant, type AdminRole, type StaffRole, type State, type User } from './model'
 import { createStudio, joinStudio, matchesSearch, slugify, syncAccounts, type Account, type NewStudioInput, type Platform, type StudioHit, type CreditSummary, summarizeCredits } from './platform'
 import { seedPlatform } from './seed'
 
@@ -81,6 +81,14 @@ export interface PlatformStore {
   resolvedSlug: string | null
   /** True once the open studio's records (for the signed-in person's role) have loaded. */
   activeReady: boolean
+  /** The signed-in person's admin role at the open studio (owner/manager/front desk/instructor), or null. */
+  activeRole: AdminRole | null
+  /** The studio's staff grants and pending invites (owner/manager only). */
+  staffAccess: (studioId: string) => Promise<{ grants: AccessGrant[]; invites: { id: string; email: string; role: StaffRole }[] }>
+  /** Owner: invite someone to a staff role by email, revoke a grant, or cancel a pending invite. */
+  inviteStaff: (studioId: string, email: string, role: StaffRole) => Promise<string | null>
+  revokeStaff: (studioId: string, personId: string) => Promise<string | null>
+  cancelInvite: (studioId: string, inviteId: string) => Promise<string | null>
   /** A message from a background save that failed, shown as a banner. */
   notice: string | null
   dismissNotice: () => void
@@ -167,6 +175,11 @@ export function LocalPlatformProvider({ children }: { children: ReactNode }) {
       setStudentView: () => {},
       resolvedSlug,
       activeReady: true,
+      activeRole: null, // staff roles are a cloud feature; owners are detected from their membership
+      staffAccess: async () => ({ grants: [], invites: [] }),
+      inviteStaff: async () => 'Staff logins need the live app.',
+      revokeStaff: async () => null,
+      cancelInvite: async () => null,
       notice: null,
       dismissNotice: () => {},
       logout: () => setAccountId(null),

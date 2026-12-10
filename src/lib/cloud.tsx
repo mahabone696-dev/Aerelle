@@ -9,8 +9,8 @@ import {
 } from 'firebase/firestore'
 import { auth, db } from './firebase'
 import {
-  BookingError, claimWaitlistSpot, spotsLeft, waitlist, type Booking, type ClassType, type MemberPackage, type Order,
-  type PackageOption, type Product, type PromoCode, type Rating, type Session, type Staff, type State, type Studio, type User,
+  BookingError, claimWaitlistSpot, spotsLeft, waitlist, type AccessGrant, type AdminRole, type Booking, type ClassType, type MemberPackage, type Order,
+  type PackageOption, type Product, type PromoCode, type Rating, type Session, type Staff, type StaffRole, type State, type Studio, type User,
 } from './model'
 import { createStudio as buildStudio, matchesSearch, searchTokens, slugify, type Account, type CreditSummary, type Platform, type StudioHit, summarizeCredits } from './platform'
 import { PlatformContext, type PlatformStore } from './store'
@@ -125,6 +125,8 @@ export function CloudPlatformProvider({ children }: { children: ReactNode }) {
   const [seen, setSeen] = useState<Record<string, true>>({})
   const [ratings, setRatings] = useState<Record<string, Rating[]>>({})
   const [mine, setMine] = useState<Record<string, User> | null>(null)
+  // Studios where this account has been granted an admin role (manager / front desk / instructor).
+  const [myAccess, setMyAccess] = useState<Record<string, StaffRole>>({})
   // Which account `mine` belongs to. Right after signing in, `mine` still holds the signed-out value for one
   // render; without this the app would route the new account as if it had no studios.
   const [mineUid, setMineUid] = useState<string | null>(null)
@@ -255,12 +257,25 @@ export function CloudPlatformProvider({ children }: { children: ReactNode }) {
           setNotice(friendly(e))
         },
       ),
+      // Studios where this account has a staff role.
+      onSnapshot(
+        query(collectionGroup(db, 'access'), where('userId', '==', uid)),
+        (snap) => setMyAccess(Object.fromEntries(snap.docs.map((d) => [d.ref.parent.parent!.id, d.data().role as StaffRole]))),
+        () => setMyAccess({}),
+      ),
     ]
     return () => subs.forEach((u) => u())
   }, [uid])
 
-  // Private records of the open studio: everything for owners, only their own for members.
-  const ownerOfActive = !!(uid && activeSid && !studentView && studios?.[activeSid]?.ownerUids?.includes(uid))
+  const claimingAccess = useRef(new Set<string>())
+
+  // Admin access to the open studio: the owner, or anyone granted a staff role (unless in the student portal).
+  const roleOfActive: AdminRole | null =
+    !uid || !activeSid || studentView ? null
+    : studios?.[activeSid]?.ownerUids?.includes(uid) ? 'owner'
+    : myAccess[activeSid] ?? null
+  // Private records of the open studio: everything for admins (owner + staff), only their own for members.
+  const ownerOfActive = !!roleOfActive
   useEffect(() => {
     setActive(null)
     if (!uid || !activeSid || !studios?.[activeSid]) return
@@ -301,6 +316,33 @@ export function CloudPlatformProvider({ children }: { children: ReactNode }) {
       }
     )
   }, [fbUser, accountDoc])
+
+  // Accept any pending staff invite for this verified email: create the grant, then clear the invite.
+  // The latest name/studios are read from a ref so the listener stays put instead of re-subscribing.
+  const claimCtx = useRef({ name: '', studios: {} as Record<string, StudioDoc> })
+  claimCtx.current = { name: account?.name ?? '', studios: studios ?? {} }
+  const verifiedAddr = fbUser?.emailVerified ? fbUser.email?.toLowerCase() ?? null : null
+  useEffect(() => {
+    if (!uid || !verifiedAddr) return
+    const unsub = onSnapshot(query(collectionGroup(db, 'invites'), where('email', '==', verifiedAddr)), (snap) => {
+      for (const d of snap.docs) {
+        const sid = d.ref.parent.parent!.id
+        if (claimingAccess.current.has(sid)) continue
+        claimingAccess.current.add(sid)
+        const role = d.data().role as StaffRole
+        runTransaction(db, async (t) => {
+          if ((await t.get(doc(db, `studios/${sid}/access/${uid}`))).exists()) return
+          t.set(doc(db, `studios/${sid}/access/${uid}`), {
+            userId: uid, role, email: verifiedAddr, name: claimCtx.current.name, grantedAt: new Date().toISOString(), fromInvite: d.id, studioId: sid,
+          })
+          t.delete(doc(db, d.ref.path))
+        })
+          .then(() => setNotice(`You now have ${role === 'frontdesk' ? 'front desk' : role} access to ${claimCtx.current.studios[sid]?.name ?? 'a studio'}.`))
+          .catch(() => claimingAccess.current.delete(sid))
+      }
+    })
+    return () => unsub()
+  }, [uid, verifiedAddr])
 
   /** One studio as the booking rules expect it, limited to what this person may see. */
   const buildState = useCallback(
@@ -600,6 +642,33 @@ export function CloudPlatformProvider({ children }: { children: ReactNode }) {
           return friendly(e)
         }
       },
+      staffAccess: async (sid) => {
+        const [a, i] = await Promise.all([
+          getDocs(collection(db, `studios/${sid}/access`)),
+          getDocs(collection(db, `studios/${sid}/invites`)),
+        ])
+        return {
+          grants: a.docs.map((d) => d.data() as unknown as AccessGrant).sort((x, y) => x.name.localeCompare(y.name)),
+          invites: i.docs.map((d) => ({ id: d.id, email: d.data().email as string, role: d.data().role as StaffRole })),
+        }
+      },
+      inviteStaff: async (sid, email, role) => {
+        const addr = email.trim().toLowerCase()
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr)) return 'Enter a valid email address.'
+        if (account?.email.toLowerCase() === addr) return "That's your own email."
+        try {
+          await setDoc(doc(db, `studios/${sid}/invites/${addr.replace(/[^a-z0-9]+/g, '_')}`), { email: addr, role, studioId: sid })
+          return null
+        } catch (e) {
+          return friendly(e)
+        }
+      },
+      revokeStaff: async (sid, personId) => {
+        try { await deleteDoc(doc(db, `studios/${sid}/access/${personId}`)); return null } catch (e) { return friendly(e) }
+      },
+      cancelInvite: async (sid, inviteId) => {
+        try { await deleteDoc(doc(db, `studios/${sid}/invites/${inviteId}`)); return null } catch (e) { return friendly(e) }
+      },
       loadPaymentQr: async (sid) => {
         try {
           return ((await getDoc(doc(db, `studios/${sid}/payment/duitnow`))).data()?.qr as string | undefined) ?? null
@@ -646,10 +715,11 @@ export function CloudPlatformProvider({ children }: { children: ReactNode }) {
       setStudentView,
       resolvedSlug: slugPending ? null : viewSlug,
       activeReady,
+      activeRole: roleOfActive,
       notice,
       dismissNotice: () => setNotice(null),
     }),
-    [ready, platform, account, verified, uid, applyTo, activeReady, notice, slugPending, viewSlug, studios, mine],
+    [ready, platform, account, verified, uid, applyTo, activeReady, roleOfActive, notice, slugPending, viewSlug, studios, mine],
   )
 
   return <PlatformContext.Provider value={value}>{children}</PlatformContext.Provider>
